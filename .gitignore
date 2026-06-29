@@ -1,0 +1,25 @@
+# --- Dependency Manager ---
+/vendor/
+
+# --- IDE Settings ---
+/.idea/
+/.vscode/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.swp
+
+# --- OS Generated Files ---
+.DS_Store
+Thumbs.db
+
+# --- Build and Environment ---
+.env
+.env.local
+.env.*.local
+
+# --- Testing & Reports ---
+/.phpunit.result.cache
+/phpunit.cache/
+/coverage/
