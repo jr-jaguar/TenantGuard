@@ -4,81 +4,89 @@ declare(strict_types=1);
 
 namespace Tests;
 
+use App\Application\DocumentValidator;
+use App\Domain\Model\Document;
+use App\Domain\Rules\MaxDocumentSizeRule;
+use App\Domain\Rules\ProhibitedWordsRule;
+use App\Domain\Rules\RequiredMetadataFieldsRule;
+use App\Domain\Rules\ValidationRuleInterface;
+use App\Infrastructure\Persistence\InMemoryTenantRuleRegistry;
 use PHPUnit\Framework\TestCase;
-use App\Domain\Document;
-use App\Validation\DocumentValidator;
-use App\Validation\Rules\MaxSizeRule;
-use App\Validation\Rules\RequiredMetadataFieldsRule;
-use App\Validation\Rules\ProhibitedWordsRule;
-use App\Validation\Rules\ValidationRuleInterface;
 
-class DocumentValidatorTest extends TestCase
+final class DocumentValidatorTest extends TestCase
 {
-    private DocumentValidator $validator;
-
-    protected function setUp(): void
+    public function testReturnsSuccessWhenAllRulesPass(): void
     {
-        $this->validator = new DocumentValidator();
+        $registry = new InMemoryTenantRuleRegistry();
+        $registry->registerRule(
+            tenantId: 'tenant-a',
+            rule: new MaxDocumentSizeRule(100)
+        );
+        $registry->registerRule(
+            tenantId: 'tenant-a',
+            rule: new RequiredMetadataFieldsRule(['author'])
+        );
+
+        $validator = new DocumentValidator($registry);
+        $document = new Document(
+            id: 'id-1',
+            tenantId: 'tenant-a',
+            content: 'ok content',
+            metadata:['author' => 'Jane']
+        );
+
+        $result = $validator->validate($document);
+
+        self::assertTrue($result->isValid());
+        self::assertSame([], $result->getErrors());
     }
 
-    public function testValidationPassesWhenNoRulesApplied(): void
+    public function testAggregatesErrorsFromMultipleFailingRules(): void
     {
-        $document = new Document('1', 'tenant_1', 'Content', []);
-        $result = $this->validator->validate($document, []);
-        $this->assertTrue($result->isValid);
-    }
+        $registry = new InMemoryTenantRuleRegistry();
+        $registry->registerRules(tenantId: 'tenant-a',
+            rules: [
+                new MaxDocumentSizeRule(5),
+                new RequiredMetadataFieldsRule(['author']),
+                new ProhibitedWordsRule(['banned']),
+            ]);
 
-    public function testMaxSizeRuleFailsWhenContentIsTooLong(): void
-    {
-        $document = new Document('1', 'tenant_1', '123456', []);
-        $result = $this->validator->validate($document, [new MaxSizeRule(5)]);
-        $this->assertFalse($result->isValid);
-        $this->assertStringContainsString('exceeds maximum allowed size', $result->errors[0]);
-    }
+        $validator = new DocumentValidator($registry);
+        $document = new Document(
+            id: 'id-1',
+            tenantId: 'tenant-a',
+            content: 'this is a banned word document',
+        );
 
-    public function testRequiredMetadataFieldsRuleFailsWhenFieldsMissing(): void
-    {
-        $document = new Document('1', 'tenant_1', 'Content', ['author' => 'Alex']);
-        $result = $this->validator->validate($document, [new RequiredMetadataFieldsRule(['author', 'geo'])]);
-        $this->assertFalse($result->isValid);
-        $this->assertStringContainsString('Missing required metadata fields: geo', $result->errors[0]);
-    }
+        $result = $validator->validate($document);
 
-    /**
-     * @dataProvider prohibitedWordsProvider
-     */
-    public function testProhibitedWordsRuleLogic(string $content, array $words, bool $expectedValid): void
-    {
-        $document = new Document('test_id', 'tenant_1', $content, []);
-        $rule = new ProhibitedWordsRule($words);
-
-        $result = $this->validator->validate($document, [$rule]);
-
-        $this->assertSame($expectedValid, $result->isValid);
-    }
-
-    public static function prohibitedWordsProvider(): array
-    {
-        return [
-            'clean content' => ['This is a completely safe text', ['malware', 'crypto'], true],
-            'contains bad word' => ['This text contains crypto references', ['crypto'], false],
-            'case insensitive check' => ['CRyPtO tokens here', ['crypto'], false],
-        ];
+        self::assertFalse($result->isValid());
+        self::assertCount(3, $result->getErrors());
     }
 
     public function testValidatorHandlesUnexpectedRuleExceptionsGracefully(): void
     {
-        $document = new Document('1', 'tenant_1', 'Content', []);
+        $registry = new InMemoryTenantRuleRegistry();
 
-        $brokenRule = new class implements ValidationRuleInterface {
-            public function validate(Document $document): ?string {
-                throw new \RuntimeException('Unexpected database or network crash');
+        $crashingRule = new class implements ValidationRuleInterface {
+            public function validate(Document $document): array
+            {
+                throw new \RuntimeException('Unexpected database breakdown.');
             }
         };
 
-        $result = $this->validator->validate($document, [$brokenRule]);
+        $registry->registerRule('tenant-a', $crashingRule);
+        $validator = new DocumentValidator($registry);
+        $document = new Document(
+            id: 'id-1',
+            tenantId: 'tenant-a',
+            content: 'content',
+        );
 
-        $this->assertFalse($result->isValid);
-        $this->assertStringContainsString('failed with unexpected error', $result->errors[0]);
+        $result = $validator->validate($document);
+
+        self::assertFalse($result->isValid());
+        self::assertCount(1, $result->getErrors());
+        self::assertStringContainsString('crashed unexpectedly', $result->getErrors()[0]);
     }
 }

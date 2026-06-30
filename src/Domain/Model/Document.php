@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace App\Domain;
+namespace App\Domain\Model;
 
 /**
  * @psalm-immutable
@@ -19,6 +19,11 @@ readonly class Document
         public string $id,
         public string $tenantId,
         public string $content,
-        public array $metadata,
+        public array $metadata = [],
     ) {}
+
+    public function sizeInBytes(): int
+    {
+        return strlen($this->content);
+    }
 }
